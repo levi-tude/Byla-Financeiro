@@ -16,6 +16,7 @@ import {
   normNomeAluno,
   planAlunosSoInserir,
   planPagamentosSoInserir,
+  criarAlocadorLinhaLivre,
 } from '../logic/syncFluxoSoInserirPlan.js';
 
 type Row = Record<string, unknown>;
@@ -136,8 +137,15 @@ export function planejarSoInserir(p: LeituraPlanilha & LeituraBanco) {
       alunosInserir.push(a);
     }
   }
-  if (alunosConflitoLinha.length)
-    conflitos.push({ tipo: 'aluno_novo_linha_ocupada', quantidade: alunosConflitoLinha.length });
+  // Linha ocupada por outro aluno: insere o aluno novo numa linha livre (faixa alta), sem mexer no ocupante.
+  const alocarLinhaLivre = criarAlocadorLinhaLivre(existAlunos, normFluxoImport);
+  let alunosEmLinhaLivre = 0;
+  for (const a of alunosConflitoLinha) {
+    alunosInserir.push({ ...a, linha_planilha: alocarLinhaLivre(a.aba) });
+    alunosEmLinhaLivre += 1;
+  }
+  if (alunosEmLinhaLivre)
+    avisos.push(`${alunosEmLinhaLivre} aluno(s) novo(s) com linha da planilha ocupada no banco: inseridos em linha livre`);
 
   const pagPlan = planPagamentosSoInserir(
     desiredPags,

@@ -39,6 +39,7 @@ import {
   normNome,
   normNomeAluno,
   planPagamentosSoInserir,
+  criarAlocadorLinhaLivre,
 } from '../src/logic/syncFluxoSoInserirPlan.js';
 import { lerPagamentosPorAbaEAno } from '../src/services/planilhaPagamentos.js';
 import { getSupabase } from '../src/services/supabaseClient.js';
@@ -191,9 +192,17 @@ async function main() {
       alunosInserir.push(a);
     }
   }
-  if (alunosConflitoLinha.length) {
+  // Linha ocupada por outro aluno: insere o aluno novo numa linha livre (faixa alta), sem mexer no ocupante.
+  const alocarLinhaLivre = criarAlocadorLinhaLivre(existAlunos, normFluxoImport);
+  const alunosLinhaLivre: Array<{ aluno: (typeof alunosConflitoLinha)[number]; linhaPlanilha: number; linhaLivre: number }> = [];
+  for (const a of alunosConflitoLinha) {
+    const linhaLivre = alocarLinhaLivre(a.aba);
+    alunosLinhaLivre.push({ aluno: a, linhaPlanilha: a.linha_planilha, linhaLivre });
+    alunosInserir.push({ ...a, linha_planilha: linhaLivre });
+  }
+  if (alunosLinhaLivre.length) {
     avisos.push(
-      `${alunosConflitoLinha.length} aluno(s) novo(s) não inseridos: (aba, linha) já ocupada no banco — revisar manualmente`,
+      `${alunosLinhaLivre.length} aluno(s) novo(s) com linha da planilha ocupada no banco: inseridos em linha livre (ver alunosLinhaLivre)`,
     );
   }
 
@@ -322,6 +331,7 @@ async function main() {
     resumo: {
       alunosNovos: alunosInserir.length,
       alunosNovosConflitoLinha: alunosConflitoLinha.length,
+      alunosNovosEmLinhaLivre: alunosLinhaLivre.length,
       alunosJaExistentes: alunosPlan.existentes,
       pagamentosPlanilha: desiredPags.length,
       pagamentosDuplicadosPulados: pagPlan.duplicados,
@@ -336,6 +346,13 @@ async function main() {
       aba: a.aba,
       modalidade: a.modalidade,
       linha_planilha: a.linha_planilha,
+      aluno_nome: a.aluno_nome,
+    })),
+    alunosLinhaLivre: alunosLinhaLivre.map(({ aluno: a, linhaPlanilha, linhaLivre }) => ({
+      aba: a.aba,
+      modalidade: a.modalidade,
+      linha_planilha: linhaPlanilha,
+      linha_livre: linhaLivre,
       aluno_nome: a.aluno_nome,
     })),
     alunosConflitoLinha: alunosConflitoLinha.map((a) => ({

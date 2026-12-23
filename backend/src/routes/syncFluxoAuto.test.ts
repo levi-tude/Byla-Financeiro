@@ -101,16 +101,21 @@ describe('POST /api/sync/fluxo-so-inserir', () => {
     assert.equal(f.pags.length, 1);
   });
 
-  it('conflito de linha → zero gravações', async () => {
+  it('linha ocupada por outro aluno → aluno novo entra em linha livre, sem mexer no ocupante', async () => {
     const f = fakeDb({
       existAlunos: [{ id: 'x', ...aluno('Aluno Demo Dois', 5) }],
       alunosPlanilha: [aluno('Aluno Demo Dois', 5), aluno('Aluno Demo Tres', 5)],
-      pagsPlanilha: [pag('Aluno Demo Dois', 5, '2026-03-09')],
+      pagsPlanilha: [pag('Aluno Demo Dois', 5, '2026-03-09'), pag('Aluno Demo Tres', 5, '2026-04-09')],
     });
     const res = await request(app(f.deps)).post('/api/sync/fluxo-so-inserir').set('X-Sync-Webhook-Secret', SECRET);
-    assert.equal(res.body.status, 'bloqueado_conflito');
-    assert.ok(res.body.conflitos.some((c: { tipo: string }) => c.tipo === 'aluno_novo_linha_ocupada'));
-    assert.equal(f.ops.length, 0);
+    assert.equal(res.body.status, 'inserido');
+    const novo = f.alunos.find((a: { aluno_nome: string }) => a.aluno_nome === 'Aluno Demo Tres');
+    assert.ok(novo);
+    assert.ok(Number(novo.linha_planilha) >= 900000);
+    const ocupante = f.alunos.find((a: { aluno_nome: string }) => a.aluno_nome === 'Aluno Demo Dois');
+    assert.equal(Number(ocupante.linha_planilha), 5);
+    const pagNovo = f.pags.find((p: { aluno_nome: string }) => p.aluno_nome === 'Aluno Demo Tres');
+    assert.equal(Number(pagNovo.linha_planilha), Number(novo.linha_planilha));
   });
 
   it('nome ambíguo (só difere por espaço) → zero gravações', async () => {
