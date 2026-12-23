@@ -7,6 +7,8 @@ export type MatchSeguroLote = {
   pode_confirmar: boolean;
   ambiguo: boolean;
   n_para_1: boolean;
+  /** Grupo N→1 marcado como certo pela melhoria (família/mesmo aluno, soma exata, único). */
+  grupo_certo?: boolean;
   planilha_ids: string[];
   banco_id: string;
   data_fluxo: string;
@@ -20,7 +22,7 @@ export type VinculoExistenteLote = {
 
 export type PlanoConfirmacaoLote = {
   status: 'ok' | 'desatualizado';
-  pares: Array<{ planilhaId: string; bancoId: string; dataFluxo: string }>;
+  pares: Array<{ planilhaId: string; bancoId: string; dataFluxo: string; planilhaIds?: string[] }>;
   ignorados: number;
 };
 
@@ -33,6 +35,18 @@ export type ResultadoExecucaoLote = {
 };
 
 export function grupoUiParaMatch(item: MatchSeguroLote): GrupoUiMatch {
+  // Grupo certo da melhoria (família/mesmo aluno, soma exata): seguro mesmo com N→1.
+  if (
+    item.n_para_1 &&
+    item.grupo_certo === true &&
+    item.pode_confirmar &&
+    !item.ambiguo &&
+    item.planilha_ids.length > 1 &&
+    Boolean(item.banco_id) &&
+    Boolean(item.data_fluxo)
+  ) {
+    return 'seguro';
+  }
   if (item.ambiguo || item.n_para_1) return 'ambiguo';
   if (
     item.pode_confirmar &&
@@ -83,9 +97,10 @@ export function planejarConfirmacaoLote(args: {
   let ignorados = 0;
 
   for (const item of seguros) {
-    const planilhaId = normalizePlanilhaId(item.planilha_ids[0]);
+    const ids = [...new Set(item.planilha_ids.map((id) => normalizePlanilhaId(id)).filter(Boolean))];
+    const planilhaId = ids[0] ?? '';
     const bancoId = String(item.banco_id).trim();
-    if (!planilhaId || !bancoId || planilhasUsadas.has(planilhaId) || bancosUsados.has(bancoId)) {
+    if (!planilhaId || !bancoId || ids.some((id) => planilhasUsadas.has(id)) || bancosUsados.has(bancoId)) {
       ignorados += 1;
       continue;
     }
@@ -93,8 +108,9 @@ export function planejarConfirmacaoLote(args: {
       planilhaId,
       bancoId,
       dataFluxo: String(item.data_fluxo).slice(0, 10),
+      ...(ids.length > 1 ? { planilhaIds: ids } : {}),
     });
-    planilhasUsadas.add(planilhaId);
+    for (const id of ids) planilhasUsadas.add(id);
     bancosUsados.add(bancoId);
   }
 

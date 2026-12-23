@@ -149,7 +149,7 @@ function parseDateParts(v: unknown): { iso: string; year: number; month: number;
   return null;
 }
 
-function parseDateCellSmart(
+export function parseDateCellSmart(
   raw: unknown,
   fallback: { year: number; month: number },
 ): { iso: string; year: number; month: number; day: number } | null {
@@ -195,6 +195,17 @@ function parseDateCellSmart(
 
     if (month < 1 || month > 12 || day < 1 || day > 31) return null;
     return { iso: toISODate(y, month, day), year: y, month, day };
+  }
+
+  // dd/mm sem ano (e.g. "16/11"): usa o ano do bloco do mês (fallback.year).
+  const dm = cleaned.match(/^(\d{1,2})\s*\/\s*(\d{1,2})$/);
+  if (dm) {
+    const day = Number(dm[1]);
+    const month = Number(dm[2]);
+    if (!Number.isFinite(day) || !Number.isFinite(month)) return null;
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const year = fallback.year;
+    return { iso: toISODate(year, month, day), year, month, day };
   }
 
   // Day only (e.g. "10")

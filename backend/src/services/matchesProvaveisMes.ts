@@ -58,6 +58,7 @@ export type MatchesProvaveisApiItem = {
   score: number;
   ambiguo: boolean;
   n_para_1: boolean;
+  grupo_certo?: boolean;
   pode_confirmar: boolean;
   planilha_ids: string[];
   banco_id: string;
@@ -139,6 +140,7 @@ function toApiItem(
     score: s.score,
     ambiguo: s.ambiguo,
     n_para_1: s.n_para_1,
+    grupo_certo: s.grupo_certo === true,
     pode_confirmar: s.pode_confirmar,
     planilha_ids: s.planilha_ids,
     banco_id: s.banco_id,
@@ -314,11 +316,47 @@ export async function getMatchesProvaveisMes(
   const bancoLivres = replayIds ? bancoAll : bancoAll.filter((b) => !vinculadosBanco.has(b.id));
 
   const flexDays = businessRules.conciliacao.bancoJanelaDias;
+  // Competências vizinhas: só para detectar candidatos concorrentes na melhoria.
+  const vizinhos = [mes - 1, mes + 1].filter((m) => m >= 1 && m <= 12);
+  let contextoPendentes: PlanilhaItem[] = [];
+  if (vizinhos.length > 0) {
+    const { data: vizRows } = await supabase
+      .from('fluxo_pagamentos_operacionais')
+      .select(
+        'id, aba, modalidade, linha_planilha, aluno_nome, data_pagamento, forma, valor, mes_competencia, ano_competencia, responsaveis, pagador_pix, ordem_lancamento',
+      )
+      .eq('ano_competencia', ano)
+      .in('mes_competencia', vizinhos);
+    const vizItens: PlanilhaItem[] = (vizRows ?? []).map((r) => ({
+      id: String(r.id),
+      aba: String(r.aba ?? ''),
+      modalidade: String(r.modalidade ?? r.aba ?? ''),
+      aluno: String(r.aluno_nome ?? ''),
+      linha: Number(r.linha_planilha || 0),
+      data: String(r.data_pagamento).slice(0, 10),
+      forma: String(r.forma ?? ''),
+      valor: Number(r.valor || 0),
+      mesCompetencia: Number(r.mes_competencia),
+      anoCompetencia: Number(r.ano_competencia),
+      responsaveis: parseResponsaveis(r.responsaveis),
+      pagadorPix: r.pagador_pix ? String(r.pagador_pix) : undefined,
+    }));
+    const vizVinc = await listVinculosPorPlanilhaIds(vizItens.map((p) => p.id));
+    const vizVincSet = new Set(vizVinc.map((v) => normalizePlanilhaId(v.planilha_id)));
+    contextoPendentes = vizItens.filter(
+      (p) =>
+        !isFormaPagamentoDinheiro(p.forma) &&
+        !vizVincSet.has(planilhaIdFromFluxoUuid(p.id)) &&
+        !vizVincSet.has(p.id),
+    );
+  }
+
   const ranked = ranquearMatchesProvaveis({
     pendentes,
     bancoLivres,
     stickyKeys,
     flexDays,
+    contextoPendentes,
   });
 
   const listados: MatchesProvaveisApiItem[] = [];
