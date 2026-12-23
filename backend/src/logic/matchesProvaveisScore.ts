@@ -218,6 +218,8 @@ export const RAZAO_LABEL_ADMIN: Record<string, string> = {
   sem_nome: 'Sem nome no extrato',
   sticky_aluno_pagador: 'Já reconhecido antes',
   sticky_via_responsavel: 'Pagador conhecido',
+  familia_soma_exata: 'Família ou mesmo aluno, soma exata',
+  valor_taxa_cartao: 'Liquidação de cartão com taxa',
 };
 
 export function rotulosRazoesAdmin(razoes: string[]): string[] {

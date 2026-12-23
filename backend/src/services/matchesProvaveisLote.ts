@@ -54,11 +54,15 @@ async function vinculosRelevantes(
   return [...new Map(todos.map((v) => [v.id, v])).values()];
 }
 
+function idsDoPar(par: ParConfirmacaoLote): string[] {
+  return par.planilhaIds && par.planilhaIds.length > 0 ? par.planilhaIds : idsDoPar(par);
+}
+
 async function parContinuaLivre(
   supabase: SupabaseClient,
   par: ParConfirmacaoLote,
 ): Promise<boolean> {
-  const porPlanilha = await listVinculosPorPlanilhaIds([par.planilhaId]);
+  const porPlanilha = await listVinculosPorPlanilhaIds(idsDoPar(par));
   if (porPlanilha.length > 0) return false;
   const { data, error } = await supabase
     .from('validacao_pagamentos_vinculos')
@@ -145,7 +149,7 @@ export async function aplicarMatchesProvaveisSegurosMes(args: {
         ref.mes,
         ref.ano,
         par.bancoId,
-        [par.planilhaId],
+        idsDoPar(par),
         observacao,
       );
       if (result.persisted !== 'supabase') {
@@ -157,7 +161,7 @@ export async function aplicarMatchesProvaveisSegurosMes(args: {
         ref.mes,
         ref.ano,
         par.bancoId,
-        [par.planilhaId],
+        idsDoPar(par),
       ).catch(() => undefined);
       await aprenderAlunoPagadorFromVinculo(supabase, par.planilhaId, par.bancoId).catch(
         () => undefined,

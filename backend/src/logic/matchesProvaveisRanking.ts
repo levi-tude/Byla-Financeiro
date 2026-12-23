@@ -17,6 +17,10 @@ import {
   type MatchesProvaveisBucket,
   type MatchesProvaveisScoreBreakdown,
 } from './matchesProvaveisScore.js';
+import {
+  classificarVinculosMelhoria,
+  melhoriaEhLiquidacaoCartao,
+} from './vinculosCertosMelhoria.js';
 
 export type MatchesProvaveisSugestao = {
   bucket: MatchesProvaveisBucket;
@@ -48,6 +52,8 @@ export type MatchesProvaveisSugestao = {
   }>;
   /** true só quando alto, único, sem N→1 — seguro para Confirmar na UI. */
   pode_confirmar: boolean;
+  /** Grupo N→1 certo pela melhoria (família/mesmo aluno). */
+  grupo_certo?: boolean;
 };
 
 export type MatchesProvaveisRankingResult = {
@@ -106,6 +112,14 @@ export function ranquearMatchesProvaveis(params: {
   bancoLivres: BancoItem[];
   stickyKeys: Set<string>;
   flexDays: number;
+  /** Desliga a melhoria (família/cartão) só para comparação. Padrão: ligada. */
+  melhoria?: boolean;
+  /**
+   * Pagamentos sem vínculo de competências vizinhas. Não viram sugestão do mês,
+   * mas contam como candidatos concorrentes (ex.: cartão pago no fim do mês e
+   * liquidado no mês seguinte).
+   */
+  contextoPendentes?: PlanilhaItem[];
 }): MatchesProvaveisRankingResult {
   const { pendentes, bancoLivres, stickyKeys, flexDays } = params;
   const B = MATCHES_PROVAVEIS_BUCKETS;
@@ -286,6 +300,10 @@ export function ranquearMatchesProvaveis(params: {
     }
   }
 
+  if (params.melhoria !== false) {
+    aplicarMelhoriaFamiliaCartao({ pendentes, bancoLivres, stickyKeys, sugestoes, n1, contextoPendentes: params.contextoPendentes ?? [] });
+  }
+
   const matchedAfter = new Set([
     ...sugestoes
       .filter((s) => s.bucket === 'alto' || s.bucket === 'medio')
@@ -307,4 +325,152 @@ export function ranquearMatchesProvaveis(params: {
       sem_candidato: semCandidato,
     },
   };
+}
+
+/**
+ * Melhoria: promove a "seguro" só o que a classificação melhorada marca como certo
+ * (grupo de família/mesmo aluno com soma exata, ou liquidação de cartão líquida),
+ * e rebaixa liquidações de cartão que o ranking antigo marcou como seguras mas que
+ * têm mais de um candidato.
+ */
+function aplicarMelhoriaFamiliaCartao(args: {
+  pendentes: PlanilhaItem[];
+  bancoLivres: BancoItem[];
+  stickyKeys: Set<string>;
+  sugestoes: MatchesProvaveisSugestao[];
+  n1: MatchesProvaveisSugestao[];
+  contextoPendentes: PlanilhaItem[];
+}): void {
+  const { bancoLivres, stickyKeys, sugestoes, n1 } = args;
+  const idsMes = new Set(args.pendentes.map((p) => p.id));
+  const pendentes = [...args.pendentes, ...args.contextoPendentes.filter((p) => !idsMes.has(p.id))];
+  const mapas = [...stickyKeys].map((k) => {
+    const [aluno, pessoa] = k.split('::');
+    return { aluno: aluno ?? '', pessoa: pessoa ?? '' };
+  });
+  const resultados = classificarVinculosMelhoria({
+    entradas: bancoLivres.map((b) => ({
+      id: b.id,
+      data: String(b.data).slice(0, 10),
+      pessoa: b.pessoa ?? '',
+      descricao: b.descricao ?? null,
+      valor: Number(b.valor || 0),
+    })),
+    pagamentos: pendentes.map((p) => ({
+      id: p.id,
+      aba: p.aba,
+      aluno: p.aluno,
+      data: p.data,
+      forma: p.forma,
+      valor: Number(p.valor || 0),
+    })),
+    mapas,
+    bancosVinculados: new Set(),
+    pagamentosVinculados: new Set(),
+  });
+  const porId = new Map(pendentes.map((p) => [toPlanilhaId(p.id), p]));
+  const bancoPorId = new Map(bancoLivres.map((b) => [b.id, b]));
+  const certos = resultados.filter((r) => r.classe === 'certo');
+  const bancosCertos = new Map(certos.map((r) => [r.banco_id, r]));
+  const duvidososCartao = new Set(
+    resultados
+      .filter((r) => r.classe === 'duvidoso' && melhoriaEhLiquidacaoCartao(r.pessoa_banco))
+      .map((r) => r.banco_id),
+  );
+
+  // Cartão: o ranking antigo não pode manter "seguro" uma liquidação com mais de um candidato.
+  for (const s of sugestoes) {
+    if (!s.pode_confirmar) continue;
+    if (!melhoriaEhLiquidacaoCartao(s.pessoa_banco)) continue;
+    const certo = bancosCertos.get(s.banco_id);
+    const ok = certo && certo.planilha_ids.length === 1 && certo.planilha_ids[0] === s.planilha_ids[0];
+    if (!ok && (duvidososCartao.has(s.banco_id) || certo)) {
+      s.pode_confirmar = false;
+      s.ambiguo = true;
+      if (s.bucket === 'alto') s.bucket = 'medio';
+    }
+  }
+
+  for (const r of certos) {
+    if (r.tipo === 'simples') continue; // 1:1 comum continua com as regras antigas
+    const banco = bancoPorId.get(r.banco_id);
+    const itens = r.planilha_ids.map((id) => porId.get(id)).filter((p): p is PlanilhaItem => !!p);
+    if (!banco || itens.length !== r.planilha_ids.length) continue;
+    const idsMesFluxo = new Set(args.pendentes.map((p) => toPlanilhaId(p.id)));
+    if (!r.planilha_ids.some((id) => idsMesFluxo.has(id))) continue;
+    if (r.tipo === 'cartao' && r.planilha_ids.length === 1) {
+      const alvo = r.planilha_ids[0];
+      const existente = sugestoes.find((s) => s.planilha_ids[0] === alvo);
+      if (existente && existente.pode_confirmar && existente.banco_id !== r.banco_id) continue;
+      if (sugestoes.some((s) => s.banco_id === r.banco_id && s.pode_confirmar && s.planilha_ids[0] !== alvo)) continue;
+      if (existente) {
+        existente.banco_id = r.banco_id;
+        existente.data_banco = String(banco.data).slice(0, 10);
+        existente.valor_banco = Number(banco.valor || 0);
+        existente.pessoa_banco = banco.pessoa || '';
+        existente.bucket = 'alto';
+        existente.ambiguo = false;
+        existente.pode_confirmar = true;
+        existente.engine = 'melhoria_cartao';
+      } else {
+        sugestoes.push(
+          buildSugestao({
+            bucket: 'alto',
+            score: 90,
+            engine: 'melhoria_cartao',
+            ambiguo: false,
+            n_para_1: false,
+            planilha_ids: [alvo],
+            banco_id: r.banco_id,
+            aluno: itens[0].aluno,
+            aba: itens[0].aba,
+            modalidade: itens[0].modalidade || itens[0].aba,
+            forma: itens[0].forma,
+            data_fluxo: itens[0].data.slice(0, 10),
+            data_banco: String(banco.data).slice(0, 10),
+            valor_fluxo: Number(itens[0].valor || 0),
+            valor_banco: Number(banco.valor || 0),
+            pessoa_banco: banco.pessoa || '',
+            breakdown: { nome: 0, valor: 0, data: 0, meio: 0, sticky: 0, total: 90, razoes: ['valor_taxa_cartao'] },
+            gap_2o: null,
+          }),
+        );
+      }
+      continue;
+    }
+    // Grupos (família / mesmo aluno) e grupo pago no cartão.
+    if ([...sugestoes, ...n1].some((s) => s.banco_id === r.banco_id && (s.pode_confirmar || s.bucket === 'alto'))) continue;
+    const grupoIds = new Set(r.planilha_ids);
+    if (sugestoes.some((s) => s.pode_confirmar && grupoIds.has(s.planilha_ids[0]) && s.banco_id !== r.banco_id)) continue;
+    for (let i = n1.length - 1; i >= 0; i -= 1) {
+      if (n1[i].planilha_ids.some((id) => grupoIds.has(id))) n1.splice(i, 1);
+    }
+    const grupo = buildSugestao({
+      bucket: 'alto',
+      score: 90,
+      engine: r.tipo === 'cartao' ? 'melhoria_cartao_grupo' : 'melhoria_familia',
+      ambiguo: false,
+      n_para_1: true,
+      planilha_ids: r.planilha_ids,
+      banco_id: r.banco_id,
+      aluno: itens.map((p) => p.aluno).join(' + '),
+      aba: [...new Set(itens.map((p) => p.aba))].join(', '),
+      modalidade: [...new Set(itens.map((p) => p.modalidade || p.aba))].join(', '),
+      forma: itens.map((p) => p.forma).join('/'),
+      data_fluxo: itens[0].data.slice(0, 10),
+      data_banco: String(banco.data).slice(0, 10),
+      valor_fluxo: itens.reduce((acc, p) => acc + Number(p.valor || 0), 0),
+      valor_banco: Number(banco.valor || 0),
+      pessoa_banco: banco.pessoa || '',
+      breakdown: { nome: 0, valor: 0, data: 0, meio: 0, sticky: 0, total: 90, razoes: ['familia_soma_exata'] },
+      gap_2o: null,
+    });
+    grupo.pode_confirmar = true;
+    grupo.grupo_certo = true;
+    n1.push(grupo);
+    for (let i = sugestoes.length - 1; i >= 0; i -= 1) {
+      const s = sugestoes[i];
+      if (grupoIds.has(s.planilha_ids[0]) && !s.pode_confirmar) sugestoes.splice(i, 1);
+    }
+  }
 }
