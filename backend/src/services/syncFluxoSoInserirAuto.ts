@@ -17,6 +17,7 @@ import {
   planAlunosSoInserir,
   planPagamentosSoInserir,
   criarAlocadorLinhaLivre,
+  mesmoNomeOutraModalidade,
 } from '../logic/syncFluxoSoInserirPlan.js';
 
 type Row = Record<string, unknown>;
@@ -129,7 +130,12 @@ export function planejarSoInserir(p: LeituraPlanilha & LeituraBanco) {
   const linhasOcupadas = new Set(existAlunos.map((a) => `${normFluxoImport(a.aba)}::${Number(a.linha_planilha)}`));
   const alunosInserir: AlunoPlanilha[] = [];
   const alunosConflitoLinha: AlunoPlanilha[] = [];
-  for (const a of alunosPlan.inserts) {
+  // Mesmo nome já cadastrado na aba em outra modalidade: não cadastrar de novo (revisão manual).
+  const candidatosNovos = alunosPlan.inserts.filter((a) => !mesmoNomeOutraModalidade(a, existAlunos, normFluxoImport));
+  const mesmoNomeOutra = alunosPlan.inserts.length - candidatosNovos.length;
+  if (mesmoNomeOutra)
+    avisos.push(`${mesmoNomeOutra} aluno(s) com o mesmo nome já cadastrado na aba em outra modalidade: não cadastrados de novo`);
+  for (const a of candidatosNovos) {
     const k = `${normFluxoImport(a.aba)}::${a.linha_planilha}`;
     if (linhasOcupadas.has(k)) alunosConflitoLinha.push(a);
     else {

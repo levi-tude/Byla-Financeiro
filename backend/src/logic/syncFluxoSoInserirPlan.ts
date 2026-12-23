@@ -130,3 +130,19 @@ export function criarAlocadorLinhaLivre(
     return n;
   };
 }
+
+/**
+ * Aluno "novo" (aba+modalidade+nome não existe) mas com o MESMO nome já cadastrado na mesma aba
+ * em OUTRA modalidade: pode ser a mesma pessoa que mudou de turma. Não cadastrar de novo;
+ * fica listado para revisão.
+ */
+export function mesmoNomeOutraModalidade(
+  candidato: { aba: unknown; aluno_nome: unknown },
+  existentes: Array<{ aba?: unknown; aluno_nome?: unknown }>,
+  normAba: (s: unknown) => string,
+): boolean {
+  const a = normAba(candidato.aba);
+  const n = normNomeAluno(candidato.aluno_nome);
+  if (!n) return false;
+  return existentes.some((e) => normAba(e.aba) === a && normNomeAluno(e.aluno_nome) === n);
+}

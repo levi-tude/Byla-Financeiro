@@ -40,6 +40,7 @@ import {
   normNomeAluno,
   planPagamentosSoInserir,
   criarAlocadorLinhaLivre,
+  mesmoNomeOutraModalidade,
 } from '../src/logic/syncFluxoSoInserirPlan.js';
 import { lerPagamentosPorAbaEAno } from '../src/services/planilhaPagamentos.js';
 import { getSupabase } from '../src/services/supabaseClient.js';
@@ -184,7 +185,16 @@ async function main() {
   const linhasOcupadas = new Set(existAlunos.map((a) => `${normFluxoImport(a.aba)}::${Number(a.linha_planilha)}`));
   const alunosInserir = [];
   const alunosConflitoLinha = [];
-  for (const a of alunosPlan.inserts) {
+  const alunosMesmoNomeOutraModalidade = alunosPlan.inserts.filter((a) =>
+    mesmoNomeOutraModalidade(a, existAlunos, normFluxoImport),
+  );
+  const candidatosNovos = alunosPlan.inserts.filter((a) => !alunosMesmoNomeOutraModalidade.includes(a));
+  if (alunosMesmoNomeOutraModalidade.length) {
+    avisos.push(
+      `${alunosMesmoNomeOutraModalidade.length} aluno(s) com o mesmo nome já cadastrado na aba em outra modalidade: não cadastrados de novo (ver alunosMesmoNomeOutraModalidade)`,
+    );
+  }
+  for (const a of candidatosNovos) {
     const k = `${normFluxoImport(a.aba)}::${a.linha_planilha}`;
     if (linhasOcupadas.has(k)) alunosConflitoLinha.push(a);
     else {
@@ -343,6 +353,12 @@ async function main() {
     },
     colisoesSemEspaco: colisoes,
     alunosAInserir: alunosInserir.map((a) => ({
+      aba: a.aba,
+      modalidade: a.modalidade,
+      linha_planilha: a.linha_planilha,
+      aluno_nome: a.aluno_nome,
+    })),
+    alunosMesmoNomeOutraModalidade: alunosMesmoNomeOutraModalidade.map((a) => ({
       aba: a.aba,
       modalidade: a.modalidade,
       linha_planilha: a.linha_planilha,
