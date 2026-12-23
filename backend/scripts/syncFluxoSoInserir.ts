@@ -39,6 +39,8 @@ import {
   normNome,
   normNomeAluno,
   planPagamentosSoInserir,
+  criarAlocadorLinhaLivre,
+  mesmoNomeOutraModalidade,
 } from '../src/logic/syncFluxoSoInserirPlan.js';
 import { lerPagamentosPorAbaEAno } from '../src/services/planilhaPagamentos.js';
 import { getSupabase } from '../src/services/supabaseClient.js';
@@ -183,7 +185,16 @@ async function main() {
   const linhasOcupadas = new Set(existAlunos.map((a) => `${normFluxoImport(a.aba)}::${Number(a.linha_planilha)}`));
   const alunosInserir = [];
   const alunosConflitoLinha = [];
-  for (const a of alunosPlan.inserts) {
+  const alunosMesmoNomeOutraModalidade = alunosPlan.inserts.filter((a) =>
+    mesmoNomeOutraModalidade(a, existAlunos, normFluxoImport),
+  );
+  const candidatosNovos = alunosPlan.inserts.filter((a) => !alunosMesmoNomeOutraModalidade.includes(a));
+  if (alunosMesmoNomeOutraModalidade.length) {
+    avisos.push(
+      `${alunosMesmoNomeOutraModalidade.length} aluno(s) com o mesmo nome já cadastrado na aba em outra modalidade: não cadastrados de novo (ver alunosMesmoNomeOutraModalidade)`,
+    );
+  }
+  for (const a of candidatosNovos) {
     const k = `${normFluxoImport(a.aba)}::${a.linha_planilha}`;
     if (linhasOcupadas.has(k)) alunosConflitoLinha.push(a);
     else {
@@ -191,9 +202,17 @@ async function main() {
       alunosInserir.push(a);
     }
   }
-  if (alunosConflitoLinha.length) {
+  // Linha ocupada por outro aluno: insere o aluno novo numa linha livre (faixa alta), sem mexer no ocupante.
+  const alocarLinhaLivre = criarAlocadorLinhaLivre(existAlunos, normFluxoImport);
+  const alunosLinhaLivre: Array<{ aluno: (typeof alunosConflitoLinha)[number]; linhaPlanilha: number; linhaLivre: number }> = [];
+  for (const a of alunosConflitoLinha) {
+    const linhaLivre = alocarLinhaLivre(a.aba);
+    alunosLinhaLivre.push({ aluno: a, linhaPlanilha: a.linha_planilha, linhaLivre });
+    alunosInserir.push({ ...a, linha_planilha: linhaLivre });
+  }
+  if (alunosLinhaLivre.length) {
     avisos.push(
-      `${alunosConflitoLinha.length} aluno(s) novo(s) não inseridos: (aba, linha) já ocupada no banco — revisar manualmente`,
+      `${alunosLinhaLivre.length} aluno(s) novo(s) com linha da planilha ocupada no banco: inseridos em linha livre (ver alunosLinhaLivre)`,
     );
   }
 
@@ -322,6 +341,7 @@ async function main() {
     resumo: {
       alunosNovos: alunosInserir.length,
       alunosNovosConflitoLinha: alunosConflitoLinha.length,
+      alunosNovosEmLinhaLivre: alunosLinhaLivre.length,
       alunosJaExistentes: alunosPlan.existentes,
       pagamentosPlanilha: desiredPags.length,
       pagamentosDuplicadosPulados: pagPlan.duplicados,
@@ -336,6 +356,19 @@ async function main() {
       aba: a.aba,
       modalidade: a.modalidade,
       linha_planilha: a.linha_planilha,
+      aluno_nome: a.aluno_nome,
+    })),
+    alunosMesmoNomeOutraModalidade: alunosMesmoNomeOutraModalidade.map((a) => ({
+      aba: a.aba,
+      modalidade: a.modalidade,
+      linha_planilha: a.linha_planilha,
+      aluno_nome: a.aluno_nome,
+    })),
+    alunosLinhaLivre: alunosLinhaLivre.map(({ aluno: a, linhaPlanilha, linhaLivre }) => ({
+      aba: a.aba,
+      modalidade: a.modalidade,
+      linha_planilha: linhaPlanilha,
+      linha_livre: linhaLivre,
       aluno_nome: a.aluno_nome,
     })),
     alunosConflitoLinha: alunosConflitoLinha.map((a) => ({

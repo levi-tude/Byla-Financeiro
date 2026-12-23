@@ -102,3 +102,47 @@ export function planAlunosSoInserir<T extends AlunoConteudo>(
   }
   return { inserts, existentes };
 }
+
+/**
+ * Linha livre para aluno novo cuja linha da planilha já está ocupada no banco por OUTRO aluno
+ * (a planilha andou e o banco guarda a posição antiga). Usa uma faixa alta (>= 900000) por aba,
+ * fora das linhas reais da planilha, para não colidir com alunos futuros.
+ */
+export const LINHA_LIVRE_BASE = 900000;
+
+export function criarAlocadorLinhaLivre(
+  existentes: Array<{ aba?: unknown; linha_planilha?: unknown }>,
+  normAba: (s: unknown) => string,
+): (aba: unknown) => number {
+  const ocupadas = new Map<string, Set<number>>();
+  for (const e of existentes) {
+    const a = normAba(e.aba);
+    if (!ocupadas.has(a)) ocupadas.set(a, new Set());
+    ocupadas.get(a)!.add(Number(e.linha_planilha) || 0);
+  }
+  return (aba: unknown) => {
+    const a = normAba(aba);
+    if (!ocupadas.has(a)) ocupadas.set(a, new Set());
+    const set = ocupadas.get(a)!;
+    let n = LINHA_LIVRE_BASE;
+    while (set.has(n)) n += 1;
+    set.add(n);
+    return n;
+  };
+}
+
+/**
+ * Aluno "novo" (aba+modalidade+nome não existe) mas com o MESMO nome já cadastrado na mesma aba
+ * em OUTRA modalidade: pode ser a mesma pessoa que mudou de turma. Não cadastrar de novo;
+ * fica listado para revisão.
+ */
+export function mesmoNomeOutraModalidade(
+  candidato: { aba: unknown; aluno_nome: unknown },
+  existentes: Array<{ aba?: unknown; aluno_nome?: unknown }>,
+  normAba: (s: unknown) => string,
+): boolean {
+  const a = normAba(candidato.aba);
+  const n = normNomeAluno(candidato.aluno_nome);
+  if (!n) return false;
+  return existentes.some((e) => normAba(e.aba) === a && normNomeAluno(e.aluno_nome) === n);
+}

@@ -16,6 +16,8 @@ import {
   normNomeAluno,
   planAlunosSoInserir,
   planPagamentosSoInserir,
+  criarAlocadorLinhaLivre,
+  mesmoNomeOutraModalidade,
 } from '../logic/syncFluxoSoInserirPlan.js';
 
 type Row = Record<string, unknown>;
@@ -128,7 +130,12 @@ export function planejarSoInserir(p: LeituraPlanilha & LeituraBanco) {
   const linhasOcupadas = new Set(existAlunos.map((a) => `${normFluxoImport(a.aba)}::${Number(a.linha_planilha)}`));
   const alunosInserir: AlunoPlanilha[] = [];
   const alunosConflitoLinha: AlunoPlanilha[] = [];
-  for (const a of alunosPlan.inserts) {
+  // Mesmo nome já cadastrado na aba em outra modalidade: não cadastrar de novo (revisão manual).
+  const candidatosNovos = alunosPlan.inserts.filter((a) => !mesmoNomeOutraModalidade(a, existAlunos, normFluxoImport));
+  const mesmoNomeOutra = alunosPlan.inserts.length - candidatosNovos.length;
+  if (mesmoNomeOutra)
+    avisos.push(`${mesmoNomeOutra} aluno(s) com o mesmo nome já cadastrado na aba em outra modalidade: não cadastrados de novo`);
+  for (const a of candidatosNovos) {
     const k = `${normFluxoImport(a.aba)}::${a.linha_planilha}`;
     if (linhasOcupadas.has(k)) alunosConflitoLinha.push(a);
     else {
@@ -136,8 +143,15 @@ export function planejarSoInserir(p: LeituraPlanilha & LeituraBanco) {
       alunosInserir.push(a);
     }
   }
-  if (alunosConflitoLinha.length)
-    conflitos.push({ tipo: 'aluno_novo_linha_ocupada', quantidade: alunosConflitoLinha.length });
+  // Linha ocupada por outro aluno: insere o aluno novo numa linha livre (faixa alta), sem mexer no ocupante.
+  const alocarLinhaLivre = criarAlocadorLinhaLivre(existAlunos, normFluxoImport);
+  let alunosEmLinhaLivre = 0;
+  for (const a of alunosConflitoLinha) {
+    alunosInserir.push({ ...a, linha_planilha: alocarLinhaLivre(a.aba) });
+    alunosEmLinhaLivre += 1;
+  }
+  if (alunosEmLinhaLivre)
+    avisos.push(`${alunosEmLinhaLivre} aluno(s) novo(s) com linha da planilha ocupada no banco: inseridos em linha livre`);
 
   const pagPlan = planPagamentosSoInserir(
     desiredPags,
